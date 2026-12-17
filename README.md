@@ -7,6 +7,9 @@
   <a href="https://github.com/tanguykonan/Obsidian-Google-Drive-Sync/actions/workflows/check-code-quality.yml">
     <img src="https://github.com/tanguykonan/Obsidian-Google-Drive-Sync/actions/workflows/check-code-quality.yml/badge.svg" alt="Code Quality and Lint Checks" />
   </a>
+  <a href="https://github.com/tanguykonan/Obsidian-Google-Drive-Sync/actions/workflows/check-deprecations.yml">
+    <img src="https://github.com/tanguykonan/Obsidian-Google-Drive-Sync/actions/workflows/check-deprecations.yml/badge.svg" alt="Deprecation Checks" />
+  </a>
   <a href="https://github.com/tanguykonan/Obsidian-Google-Drive-Sync/actions/workflows/release.yml">
     <img src="https://github.com/tanguykonan/Obsidian-Google-Drive-Sync/actions/workflows/release.yml/badge.svg" alt="Release Obsidian plugin" />
   </a>
@@ -34,7 +37,8 @@ Built-in safety features protect against data loss in multi-device workflows: co
 ## Features
 
 - **One-click connect**: Sign in with your Google account in seconds.
-- **Automatic sync**: Sync notes in the background, or manually on demand.
+- **Automatic sync**: Sync notes in the background with auto-push, configurable periodic auto-pull (every 5, 15, or 30 minutes), and optional silent pull when returning to Obsidian.
+- **File size limit**: Optionally skip files above a configurable megabyte threshold during both push and pull to protect mobile memory and cellular data.
 - **Conflict resolution**: A three-way comparison against the last synchronized content reconciles changes that happened on one side only, so a note edited on your phone lands silently. When both sides really changed, the newer version keeps the note and the older one is preserved in a dated conflict copy - no duplicate copies, and never an older note pushed over a newer one. Conflicts can be compared side by side.
 - **Version history**: Browse and restore past revisions from Google Drive with a responsive desktop and mobile layout.
 - **Activity log**: View real-time sync actions in a dedicated sidebar view.
@@ -67,7 +71,8 @@ If you manually copied or downloaded an encrypted vault folder directly from Goo
 ### Daily synchronization
 
 - **Ribbon icon**: Select the sync icon in the left ribbon to upload local changes to Google Drive immediately.
-- **Automatic sync**: Enable **Automatically push changes** in plugin settings to sync in the background. The plugin pulls remote updates on startup and uploads local edits, new notes, renames, and deletions after a short pause. Failed operations stay queued for the next retry instead of being dropped.
+- **Automatic sync**: Enable **Automatically push changes** to upload local edits after a short pause, configure **Automatic pull interval** (5, 15, or 30 minutes) to fetch remote updates on a schedule, and turn on **Pull when returning to Obsidian** to refresh automatically when switching back to the app. Failed operations stay queued for the next retry instead of being dropped.
+- **Maximum file size**: Set **Maximum file size (MB)** in plugin settings (0 for unlimited, 50 recommended on mobile or with encryption) to skip oversized attachments cleanly without loading them into memory.
 - **Command palette**: Trigger specific actions on demand:
   - **Push to Google Drive**: Upload local changes.
   - **Pull from Google Drive**: Download remote modifications.
@@ -104,7 +109,7 @@ If you manually copied or downloaded an encrypted vault folder directly from Goo
 
 ### Conflict resolution
 
-- When the same file is edited or created independently on two devices (such as a daily note), the plugin keeps your local copy and saves the remote version to a timestamped conflict file without creating duplicate copies of identical remote versions.
+- When the same file is edited or created independently on two devices (such as a daily note), the plugin keeps the newer version in the note and preserves the older version in a timestamped conflict file without creating duplicate copies.
 - Select the conflict alert in the status bar or run **Resolve sync conflicts (visual diff)**.
 - Review differences side by side and choose which version to keep.
 
