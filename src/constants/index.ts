@@ -30,12 +30,24 @@ export const AUTH_CONFIG = {
 /** Scheduling durations and UI notification timeouts (in milliseconds) */
 export const TIMINGS = {
 	AUTO_PUSH_DELAY_MS: 60_000,
+	RESUME_PULL_COOLDOWN_MS: 120_000,
 	SETTINGS_SAVE_DEBOUNCE_MS: 500,
 	TOKEN_EXPIRY_MARGIN_MS: 60_000,
 	INITIAL_SYNC_DELAY_MS: 1_000,
 	NOTICE_SHORT_MS: 5_000,
 	NOTICE_LONG_MS: 8_000,
 } as const;
+
+/** Selectable periodic background pull intervals shown in settings */
+export const AUTO_PULL_INTERVAL_OPTIONS: ReadonlyArray<{
+	minutes: number;
+	label: string;
+}> = [
+	{ minutes: 0, label: 'Off' },
+	{ minutes: 5, label: 'Every 5 minutes' },
+	{ minutes: 15, label: 'Every 15 minutes' },
+	{ minutes: 30, label: 'Every 30 minutes' },
+];
 
 /** Default exponential backoff retry strategy for HTTP 429 and 503 */
 export const DEFAULT_RETRY_CONFIG: RetryOptions = {

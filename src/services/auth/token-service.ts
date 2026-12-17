@@ -195,6 +195,7 @@ export const disconnectGoogleDrive = async (
 	plugin.settings.changesToken = '';
 	plugin.settings.rootFolderId = '';
 	plugin.accessToken = { token: '', expiresAt: 0 };
+	plugin.refreshAutoPull?.();
 	await plugin.saveSettings();
 	new Notice('Google Drive account disconnected.');
 };

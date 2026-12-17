@@ -15,6 +15,7 @@ export interface FileMetadata {
 	properties: Record<string, string>;
 	modifiedTime: string;
 	md5Checksum?: string;
+	size?: string;
 	trashed: boolean;
 }
 
@@ -69,6 +70,12 @@ export interface PluginSettings {
 	clientId: string;
 	clientSecret: string;
 	autoPush: boolean;
+	/** Periodic background pull interval in minutes (0 disables periodic pull) */
+	autoPullIntervalMinutes: number;
+	/** Whether to silently pull remote updates when returning to Obsidian */
+	pullOnResume: boolean;
+	/** Maximum file size in megabytes eligible for sync (0 means unlimited) */
+	maxFileSizeMB: number;
 	/** Map of vault file path to pending local operation ('create' | 'delete' | 'modify') */
 	operations: Record<string, 'create' | 'delete' | 'modify'>;
 	/** Cache mapping Google Drive file ID to relative vault path */
@@ -122,6 +129,9 @@ export const DEFAULT_SETTINGS: Readonly<PluginSettings> = Object.freeze({
 	clientId: '',
 	clientSecret: '',
 	autoPush: false,
+	autoPullIntervalMinutes: 0,
+	pullOnResume: false,
+	maxFileSizeMB: 0,
 	operations: {},
 	driveIdToPath: {},
 	rootFolderId: '',

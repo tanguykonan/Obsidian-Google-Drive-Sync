@@ -15,6 +15,7 @@ import { checkConnection, getDriveClient } from './services/drive-client';
 import { pull } from './services/sync-pull';
 import { push } from './services/sync-push';
 import { forgetSyncedHash, moveSyncedHash } from './services/sync/reconcile';
+import { AutoPullController } from './services/sync/auto-pull-service';
 import { handleOAuthProtocolCallback } from './services/auth/token-service';
 import { SyncStatusBar } from './ui/status-bar';
 import { OnboardingModal } from './ui/onboarding-modal';
@@ -33,6 +34,7 @@ export default class ObsidianGoogleDrive extends Plugin {
 	statusBar?: SyncStatusBar;
 	syncing = false;
 	autoPushTimer?: number;
+	autoPull = new AutoPullController(this);
 	/** Wall-clock time the current pull started scanning Drive; used as the next checkpoint. */
 	syncWindowStartedAt?: number;
 	/** Position the changes feed was read up to during the current pull. */
@@ -80,6 +82,7 @@ export default class ObsidianGoogleDrive extends Plugin {
 
 	onunload(): void {
 		this.clearAutoPushTimer();
+		this.autoPull.stop();
 		void this.saveSettings();
 	}
 
@@ -141,6 +144,9 @@ export default class ObsidianGoogleDrive extends Plugin {
 				}),
 			);
 
+			this.autoPull.attachVisibilityListener();
+			this.autoPull.start();
+
 			void checkConnection().then(async (connected) => {
 				if (!connected) return;
 				this.syncing = true;
@@ -152,6 +158,13 @@ export default class ObsidianGoogleDrive extends Plugin {
 				}
 			});
 		});
+	}
+
+	/**
+	 * Restarts or stops the periodic background pull timer after settings or auth changes.
+	 */
+	refreshAutoPull(): void {
+		this.autoPull.start();
 	}
 
 	/**
