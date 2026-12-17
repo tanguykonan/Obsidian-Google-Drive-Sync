@@ -1,0 +1,115 @@
+name: Deprecation Checks
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+jobs:
+  deprecations:
+    name: Deprecated APIs and Dependencies
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js runtime
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check deprecated API and function usage in code
+        run: npx eslint --rule "@typescript-eslint/no-deprecated: error" "src/**/*.ts" "tests/**/*.ts"
+
+      - name: Check deprecated dependencies in lockfile and npm registry
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execFileSync } = require("child_process");
+
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const directNames = new Set([
+              ...Object.keys(pkg.dependencies || {}),
+              ...Object.keys(pkg.devDependencies || {}),
+            ]);
+
+            const directDeprecated = [];
+            const transitiveDeprecated = [];
+
+            for (const [pkgPath, meta] of Object.entries(lock.packages || {})) {
+              if (!meta || !meta.deprecated) continue;
+              const name = pkgPath.replace(/^node_modules\//, "");
+              const entry = { name, version: meta.version || "unknown", reason: meta.deprecated };
+              if (directNames.has(name)) {
+                directDeprecated.push(entry);
+              } else {
+                transitiveDeprecated.push(entry);
+              }
+            }
+
+            const recordedDirect = new Set(directDeprecated.map((d) => d.name));
+            for (const name of directNames) {
+              if (recordedDirect.has(name)) continue;
+              const installed = lock.packages ? lock.packages["node_modules/" + name] : undefined;
+              const spec = installed ? name + "@" + installed.version : name;
+              try {
+                const out = execFileSync("npm", ["view", spec, "deprecated"], {
+                  encoding: "utf8",
+                  stdio: ["ignore", "pipe", "ignore"],
+                }).trim();
+                if (out) {
+                  directDeprecated.push({
+                    name,
+                    version: installed ? installed.version : "latest",
+                    reason: out,
+                  });
+                }
+              } catch {
+                console.log("::warning::Could not query npm registry for " + spec);
+              }
+            }
+
+            const lines = ["## Deprecation Audit Summary", ""];
+            if (directDeprecated.length === 0) {
+              lines.push("- Direct dependencies: 0 deprecated");
+            } else {
+              lines.push("- Direct dependencies deprecated: " + directDeprecated.length);
+              for (const item of directDeprecated) {
+                console.log("::error::Deprecated direct dependency: " + item.name + "@" + item.version + " - " + item.reason);
+                lines.push("  - `" + item.name + "@" + item.version + "`: " + item.reason);
+              }
+            }
+
+            if (transitiveDeprecated.length === 0) {
+              lines.push("- Transitive dependencies: 0 deprecated");
+            } else {
+              lines.push("- Transitive dependencies deprecated: " + transitiveDeprecated.length);
+              for (const item of transitiveDeprecated) {
+                console.log("::warning::Deprecated transitive dependency: " + item.name + "@" + item.version + " - " + item.reason);
+                lines.push("  - `" + item.name + "@" + item.version + "`: " + item.reason);
+              }
+            }
+
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            }
+            console.log(lines.join("\n"));
+
+            if (directDeprecated.length > 0) {
+              process.exit(1);
+            }
+          '
