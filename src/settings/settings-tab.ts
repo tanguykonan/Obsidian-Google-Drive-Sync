@@ -4,7 +4,14 @@
  * @module settings/settings-tab
  */
 
-import { App, Notice, PluginSettingTab, type SettingDefinitionItem } from 'obsidian';
+import {
+	App,
+	Menu,
+	Notice,
+	PluginSettingTab,
+	setIcon,
+	type SettingDefinitionItem,
+} from 'obsidian';
 import type ObsidianGoogleDrive from '../main';
 import { refreshAccessToken } from '../services/drive-agent';
 import {
@@ -12,7 +19,8 @@ import {
 	startGoogleOAuthFlow,
 } from '../services/auth/token-service';
 import { decryptAllLocalFiles } from '../services/crypto/bulk-crypto-service';
-import { TIMINGS } from '../constants';
+import { AUTO_PULL_INTERVAL_OPTIONS, TIMINGS } from '../constants';
+import { SETTINGS_COPY } from '../constants/settings-copy';
 
 /**
  * Settings tab providing configuration fields for tokens, auto-push, and custom OAuth client credentials.
@@ -36,29 +44,31 @@ export class SettingsTab extends PluginSettingTab {
 
 		return [
 			{
-				name: 'Google Drive connection',
+				name: SETTINGS_COPY.connection.name,
 				desc: isConnected
-					? 'Account connected to Google Drive.'
-					: 'Connect your Google Drive account in one click (no technical setup needed).',
+					? SETTINGS_COPY.connection.descConnected
+					: SETTINGS_COPY.connection.descDisconnected,
 				render: (setting) => {
 					setting.settingEl.empty();
 					const infoEl = setting.settingEl.createDiv();
 					infoEl.createEl('b', {
-						text: isConnected ? 'Status: Connected' : 'Status: Not connected',
+						text: isConnected
+							? SETTINGS_COPY.connection.statusConnected
+							: SETTINGS_COPY.connection.statusDisconnected,
 					});
 
 					const controlEl = setting.settingEl.createDiv({ cls: 'setting-item-control' });
 					if (isConnected) {
 						const btn = controlEl.createEl('button', {
-							text: 'Disconnect',
+							text: SETTINGS_COPY.connection.disconnectButton,
 						});
 						btn.onclick = async () => {
 							await disconnectGoogleDrive(this.plugin);
-							new Notice('Disconnected from Google Drive.');
+							new Notice(SETTINGS_COPY.connection.disconnectedNotice);
 						};
 					} else {
 						const btn = controlEl.createEl('button', {
-							text: 'Connect with Google Drive',
+							text: SETTINGS_COPY.connection.connectButton,
 							cls: 'mod-cta',
 						});
 						btn.onclick = () => {
@@ -68,15 +78,15 @@ export class SettingsTab extends PluginSettingTab {
 				},
 			},
 			{
-				name: 'Refresh token',
-				desc: 'A refresh token is required to access your Google Drive for syncing. We suggest cloning your Google Drive vault to the current vault before syncing.',
+				name: SETTINGS_COPY.refreshToken.name,
+				desc: SETTINGS_COPY.refreshToken.desc,
 				control: {
 					type: 'text',
 					key: 'refreshToken',
-					placeholder: 'Refresh Token',
+					placeholder: SETTINGS_COPY.refreshToken.placeholder,
 					validate: async (value: string) => {
 						if (!value) {
-							return 'Refresh token cannot be empty';
+							return SETTINGS_COPY.refreshToken.emptyError;
 						}
 
 						if (value === this.plugin.settings.refreshToken) {
@@ -84,18 +94,18 @@ export class SettingsTab extends PluginSettingTab {
 						}
 
 						if (!(await refreshAccessToken(this.plugin, value))) {
-							return 'Failed to refresh access token.';
+							return SETTINGS_COPY.refreshToken.refreshFailedError;
 						}
 
 						const changesToken =
 							await this.plugin.drive.getChangesStartToken();
 						if (!changesToken) {
-							return 'An error occurred fetching Google Drive changes token.';
+							return SETTINGS_COPY.refreshToken.changesTokenError;
 						}
 						this.plugin.settings.changesToken = changesToken;
 
 						await this.plugin.saveSettings();
-						new Notice('Refresh token saved! Initializing sync.');
+						new Notice(SETTINGS_COPY.refreshToken.savedNotice);
 
 						// Safe service restart without re-registering onload commands or listeners!
 						window.setTimeout(() => {
@@ -106,8 +116,8 @@ export class SettingsTab extends PluginSettingTab {
 				},
 			},
 			{
-				name: 'Automatically push changes',
-				desc: 'Push one minute after the most recent local file change.',
+				name: SETTINGS_COPY.autoPush.name,
+				desc: SETTINGS_COPY.autoPush.desc,
 				control: {
 					type: 'toggle',
 					key: 'autoPush',
@@ -115,8 +125,74 @@ export class SettingsTab extends PluginSettingTab {
 				},
 			},
 			{
-				name: 'Move deleted files to Google Drive trash',
-				desc: 'Files removed from the vault are moved to the Drive trash (recoverable for 30 days) instead of being deleted permanently. Turn this off only if you want deletions to free up storage immediately.',
+				name: SETTINGS_COPY.autoPullInterval.name,
+				desc: SETTINGS_COPY.autoPullInterval.desc,
+				render: (setting) => {
+					setting.controlEl.empty();
+
+					const getCurrentLabel = (): string => {
+						const current = this.plugin.settings.autoPullIntervalMinutes ?? 0;
+						const match = AUTO_PULL_INTERVAL_OPTIONS.find(
+							(option) => option.minutes === current,
+						);
+						return match ? match.label : SETTINGS_COPY.autoPullInterval.defaultLabel;
+					};
+
+					const trigger = setting.controlEl.createEl('button', {
+						cls: 'gdrive-select-trigger',
+						attr: { type: 'button', 'aria-haspopup': 'listbox' },
+					});
+					const labelEl = trigger.createSpan({
+						cls: 'gdrive-select-label',
+						text: getCurrentLabel(),
+					});
+					const iconEl = trigger.createSpan({ cls: 'gdrive-select-chevron' });
+					setIcon(iconEl, 'chevron-down');
+
+					trigger.onclick = () => {
+						const menu = new Menu();
+						const current = this.plugin.settings.autoPullIntervalMinutes ?? 0;
+						for (const option of AUTO_PULL_INTERVAL_OPTIONS) {
+							menu.addItem((item) => {
+								item.setTitle(option.label)
+									.setChecked(option.minutes === current)
+									.onClick(async () => {
+										this.plugin.settings.autoPullIntervalMinutes = option.minutes;
+										labelEl.setText(option.label);
+										await this.plugin.saveSettings();
+										this.plugin.refreshAutoPull();
+									});
+							});
+						}
+						const rect = trigger.getBoundingClientRect();
+						menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+					};
+				},
+			},
+			{
+				name: SETTINGS_COPY.pullOnResume.name,
+				desc: SETTINGS_COPY.pullOnResume.desc,
+				control: {
+					type: 'toggle',
+					key: 'pullOnResume',
+					defaultValue: false,
+				},
+			},
+			{
+				name: SETTINGS_COPY.maxFileSize.name,
+				desc: SETTINGS_COPY.maxFileSize.desc,
+				control: {
+					type: 'number',
+					key: 'maxFileSizeMB',
+					placeholder: SETTINGS_COPY.maxFileSize.placeholder,
+					min: 0,
+					step: 1,
+					defaultValue: 0,
+				},
+			},
+			{
+				name: SETTINGS_COPY.useDriveTrash.name,
+				desc: SETTINGS_COPY.useDriveTrash.desc,
 				control: {
 					type: 'toggle',
 					key: 'useDriveTrash',
@@ -124,8 +200,8 @@ export class SettingsTab extends PluginSettingTab {
 				},
 			},
 			{
-				name: 'Sync plugin settings files',
-				desc: 'Upload the data.json file of your other plugins to Google Drive. These files contain API keys and access tokens of those plugins, so they leave your vault unprotected unless End-to-End Encryption is enabled. Files are uploaded the next time they change.',
+				name: SETTINGS_COPY.syncPluginData.name,
+				desc: SETTINGS_COPY.syncPluginData.desc,
 				control: {
 					type: 'toggle',
 					key: 'syncPluginData',
@@ -133,18 +209,18 @@ export class SettingsTab extends PluginSettingTab {
 				},
 			},
 			{
-				name: 'Excluded patterns',
-				desc: 'Paths or patterns to ignore during sync, separated by newlines or commas (e.g. *.tmp, temp/, private/**, *(Conflict *).md). Local junk such as .trash/, .git/, node_modules/ and OS metadata files is always ignored.',
+				name: SETTINGS_COPY.excludedPatterns.name,
+				desc: SETTINGS_COPY.excludedPatterns.desc,
 				control: {
 					type: 'textarea',
 					key: 'excludedPatterns',
-					placeholder: '*.tmp\ntemp/\nprivate/**\n*(Conflict *).md',
+					placeholder: SETTINGS_COPY.excludedPatterns.placeholder,
 					rows: 4,
 				},
 			},
 			{
-				name: 'Sync Obsidian configuration',
-				desc: 'Upload your Obsidian configuration folder (hotkeys, appearance, and plugin settings) to Google Drive. These files are transferred as plaintext and are not affected by End-to-End Encryption or the excluded patterns. Turn this off to keep your configuration on this device only.',
+				name: SETTINGS_COPY.syncConfigFiles.name,
+				desc: SETTINGS_COPY.syncConfigFiles.desc,
 				control: {
 					type: 'toggle',
 					key: 'syncConfigFiles',
@@ -152,8 +228,8 @@ export class SettingsTab extends PluginSettingTab {
 				},
 			},
 			{
-				name: 'End-to-End Encryption (E2EE)',
-				desc: 'Optionally encrypt your notes with AES-256-GCM before uploading to Google Drive. Keeps your data completely zero-knowledge.',
+				name: SETTINGS_COPY.e2eeEnabled.name,
+				desc: SETTINGS_COPY.e2eeEnabled.desc,
 				control: {
 					type: 'toggle',
 					key: 'e2eeEnabled',
@@ -161,38 +237,38 @@ export class SettingsTab extends PluginSettingTab {
 				},
 			},
 			{
-				name: 'E2EE encryption password',
-				desc: 'Passphrase used to derive your 256-bit encryption key. Keep this password safe: lost passwords cannot be recovered.',
+				name: SETTINGS_COPY.e2eePassword.name,
+				desc: SETTINGS_COPY.e2eePassword.desc,
 				control: {
 					type: 'text',
 					key: 'e2eePassword',
-					placeholder: 'Enter secret passphrase',
+					placeholder: SETTINGS_COPY.e2eePassword.placeholder,
 				},
 			},
 			{
-				name: 'Decrypt local vault files',
-				desc: 'Scan your vault and decrypt any notes starting with GDS_ENC_V1 in place. Useful if you downloaded your encrypted vault folder directly from Google Drive.',
+				name: SETTINGS_COPY.decryptLocalFiles.name,
+				desc: SETTINGS_COPY.decryptLocalFiles.desc,
 				render: (setting) => {
 					setting.settingEl.empty();
 					const infoEl = setting.settingEl.createDiv();
 					infoEl.createSpan({
-						text: 'Decrypt all encrypted files in local vault.',
+						text: SETTINGS_COPY.decryptLocalFiles.label,
 					});
 
 					const controlEl = setting.settingEl.createDiv({
 						cls: 'setting-item-control',
 					});
 					const btn = controlEl.createEl('button', {
-						text: 'Decrypt vault files',
+						text: SETTINGS_COPY.decryptLocalFiles.button,
 					});
 					btn.onclick = async () => {
 						btn.disabled = true;
-						btn.setText('Decrypting...');
+						btn.setText(SETTINGS_COPY.decryptLocalFiles.buttonBusy);
 						try {
 							await decryptAllLocalFiles(this.plugin);
 						} finally {
 							btn.disabled = false;
-							btn.setText('Decrypt vault files');
+							btn.setText(SETTINGS_COPY.decryptLocalFiles.button);
 						}
 					};
 				},
@@ -201,6 +277,12 @@ export class SettingsTab extends PluginSettingTab {
 	}
 
 	override async setControlValue(key: string, value: unknown): Promise<void> {
+		if (key === 'maxFileSizeMB') {
+			const parsed = Number(value);
+			const normalized = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+			await super.setControlValue(key, normalized);
+			return;
+		}
 		await super.setControlValue(key, value);
 		if (key === 'autoPush') {
 			if (value) this.plugin.resumeAutoPushIfNeeded();
