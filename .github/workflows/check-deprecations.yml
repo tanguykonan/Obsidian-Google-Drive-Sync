@@ -32,7 +32,8 @@ jobs:
         run: npm ci
 
       - name: Check deprecated API and function usage in code
-        run: npx eslint --rule "@typescript-eslint/no-deprecated: error" "src/**/*.ts" "tests/**/*.ts"
+        run: |
+          npx eslint --rule "@typescript-eslint/no-deprecated: error" "src/**/*.ts" "tests/**/*.ts"
 
       - name: Check deprecated dependencies in lockfile and npm registry
         run: |
