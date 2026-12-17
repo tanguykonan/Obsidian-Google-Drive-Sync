@@ -48,7 +48,7 @@ describe('AutoPullController', () => {
 			setInterval: globalThis.setInterval.bind(globalThis),
 			clearInterval: globalThis.clearInterval.bind(globalThis),
 		});
-		vi.stubGlobal('document', {
+		vi.stubGlobal('activeDocument', {
 			visibilityState: 'visible',
 		});
 	});
@@ -121,7 +121,7 @@ describe('AutoPullController', () => {
 		expect(pullMock).not.toHaveBeenCalled();
 
 		plugin.settings.pullOnResume = true;
-		vi.stubGlobal('document', { visibilityState: 'hidden' });
+		vi.stubGlobal('activeDocument', { visibilityState: 'hidden' });
 		expect(await controller.handleVisibilityChange()).toBe(false);
 		expect(pullMock).not.toHaveBeenCalled();
 	});

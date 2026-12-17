@@ -57,9 +57,9 @@ export class AutoPullController {
 	 * Registers the document `visibilitychange` listener once via Obsidian's lifecycle helper.
 	 */
 	attachVisibilityListener(): void {
-		if (this.visibilityAttached || typeof document === 'undefined') return;
+		if (this.visibilityAttached || typeof activeDocument === 'undefined') return;
 		this.visibilityAttached = true;
-		this.plugin.registerDomEvent(document, 'visibilitychange', () => {
+		this.plugin.registerDomEvent(activeDocument, 'visibilitychange', () => {
 			void this.handleVisibilityChange();
 		});
 	}
@@ -70,7 +70,10 @@ export class AutoPullController {
 	 * @returns Promise resolving to true when a pull ran and succeeded, false otherwise.
 	 */
 	async handleVisibilityChange(): Promise<boolean> {
-		if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+		if (
+			typeof activeDocument !== 'undefined' &&
+			activeDocument.visibilityState !== 'visible'
+		) {
 			return false;
 		}
 		if (!this.plugin.settings.pullOnResume || !this.plugin.settings.refreshToken) {
