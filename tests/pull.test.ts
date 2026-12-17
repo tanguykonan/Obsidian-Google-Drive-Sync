@@ -40,9 +40,10 @@ const createPlugin = () => {
 		stat: vi.fn(
 			async (
 				_path: string,
-			): Promise<{ type: 'file' | 'folder' } | undefined> =>
+			): Promise<{ type: 'file' | 'folder'; mtime?: number; size?: number } | undefined> =>
 				undefined,
 		),
+		readBinary: vi.fn(async (_path: string) => new ArrayBuffer(0)),
 		trashLocal: vi.fn(async () => true),
 		trashSystem: vi.fn(async () => true),
 		remove: vi.fn(async () => undefined),
@@ -75,6 +76,8 @@ const createPlugin = () => {
 			operations: {} as Record<string, 'create' | 'delete' | 'modify'>,
 			e2eeEnabled: false,
 			e2eePassword: '',
+			syncConfigFiles: true,
+			maxFileSizeMB: 0,
 			syncedHashes: {} as Record<string, string>,
 		},
 		drive: {
@@ -1011,5 +1014,144 @@ describe('pull: reconciliation edge cases', () => {
 		expect(plugin.modifyFile).not.toHaveBeenCalled();
 		expect(plugin.createFile).toHaveBeenCalledOnce();
 		expect(plugin.settings.operations['note.md']).toBe('modify');
+	});
+
+	it('updates an untouched note silently on first pull without sync history', async () => {
+		const plugin = createPlugin();
+		const note = Object.assign(new TFile(), {
+			path: 'Daily/2026-12-11.md',
+			stat: { mtime: 1_000 },
+		});
+		plugin.app.vault.getAllLoadedFiles.mockReturnValue([note]);
+		plugin.app.vault.getFileByPath.mockReturnValue(note);
+		plugin.app.vault.readBinary.mockResolvedValue(
+			encoder.encode('older local copy').buffer,
+		);
+		// Legacy vault after upgrading: no syncedHashes yet and no pending local edit.
+		plugin.settings.driveIdToPath = { 'note-id': 'Daily/2026-12-11.md' };
+		plugin.drive.searchFiles.mockResolvedValueOnce([
+			{
+				id: 'note-id',
+				mimeType: 'text/markdown',
+				properties: { path: 'Daily/2026-12-11.md' },
+				modifiedTime: '2026-12-11T12:00:00.000Z',
+			},
+		]);
+		const remoteContent = encoder.encode('newer remote copy').buffer;
+		plugin.drive.getFile.mockReturnValue({
+			arrayBuffer: vi.fn(async () => remoteContent),
+		});
+
+		await pull(plugin as never, true);
+
+		expect(plugin.createFile).not.toHaveBeenCalled();
+		expect(plugin.modifyFile).toHaveBeenCalledWith(
+			note,
+			remoteContent,
+			'2026-12-11T12:00:00.000Z',
+		);
+		expect(plugin.settings.syncedHashes?.['Daily/2026-12-11.md']).toBe(
+			computeMd5(remoteContent),
+		);
+	});
+
+	it('never creates conflict copies for synced configuration files', async () => {
+		const plugin = createPlugin();
+		const configPath = `${plugin.app.vault.configDir}/app.json`;
+		plugin.app.vault.adapter.stat.mockResolvedValue({
+			type: 'file',
+			mtime: 1_000,
+			size: 12,
+		});
+		plugin.app.vault.adapter.readBinary.mockResolvedValue(
+			encoder.encode('{"a":1}').buffer,
+		);
+		plugin.settings.driveIdToPath = { 'cfg-id': configPath };
+		plugin.drive.searchFiles.mockResolvedValueOnce([
+			{
+				id: 'cfg-id',
+				mimeType: 'application/json',
+				properties: { path: configPath, config: 'true' },
+				modifiedTime: '2026-12-11T12:00:00.000Z',
+			},
+		]);
+		const remoteConfig = encoder.encode('{"a":2}').buffer;
+		plugin.drive.getFile.mockReturnValue({
+			arrayBuffer: vi.fn(async () => remoteConfig),
+		});
+
+		await pull(plugin as never, true);
+
+		expect(plugin.createFile).not.toHaveBeenCalled();
+		expect(plugin.upsertFile).toHaveBeenCalledWith(
+			configPath,
+			remoteConfig,
+			'2026-12-11T12:00:00.000Z',
+		);
+	});
+
+	it('skips downloading and deleting configuration files when syncConfigFiles is disabled', async () => {
+		const plugin = createPlugin();
+		const configPath = `${plugin.app.vault.configDir}/app.json`;
+		const removedConfigPath = `${plugin.app.vault.configDir}/hotkeys.json`;
+		plugin.settings.syncConfigFiles = false;
+		plugin.settings.driveIdToPath = { 'removed-cfg': removedConfigPath };
+		plugin.app.vault.adapter.stat.mockResolvedValue({
+			type: 'file',
+			mtime: 1_000,
+			size: 10,
+		});
+		plugin.drive.searchFiles.mockResolvedValueOnce([
+			{
+				id: 'cfg-id',
+				mimeType: 'application/json',
+				properties: { path: configPath, config: 'true' },
+				modifiedTime: '2026-12-11T12:00:00.000Z',
+			},
+		]);
+		plugin.drive.getChanges.mockResolvedValueOnce({
+			changes: [{ fileId: 'removed-cfg', removed: true }],
+		});
+
+		await pull(plugin as never, true);
+
+		expect(plugin.drive.getFile).not.toHaveBeenCalled();
+		expect(plugin.upsertFile).not.toHaveBeenCalled();
+		expect(plugin.app.vault.adapter.trashLocal).not.toHaveBeenCalled();
+		expect(plugin.app.vault.adapter.remove).not.toHaveBeenCalled();
+	});
+
+	it('skips downloading remote files larger than maxFileSizeMB', async () => {
+		const plugin = createPlugin();
+		plugin.settings.maxFileSizeMB = 50;
+		plugin.drive.searchFiles.mockResolvedValueOnce([
+			{
+				id: 'big-id',
+				mimeType: 'application/pdf',
+				size: String(65 * 1024 * 1024),
+				properties: { path: 'attachments/huge.pdf' },
+				modifiedTime: '2026-12-17T10:00:00.000Z',
+			},
+			{
+				id: 'small-id',
+				mimeType: 'text/markdown',
+				size: '256',
+				properties: { path: 'notes/ok.md' },
+				modifiedTime: '2026-12-17T10:00:00.000Z',
+			},
+		]);
+		plugin.drive.getFile.mockReturnValue({
+			arrayBuffer: vi.fn(async () => encoder.encode('small note').buffer),
+		});
+
+		await pull(plugin as never, true);
+
+		expect(plugin.drive.getFile).toHaveBeenCalledTimes(1);
+		expect(plugin.drive.getFile).toHaveBeenCalledWith('small-id');
+		expect(plugin.upsertFile).toHaveBeenCalledWith(
+			'notes/ok.md',
+			expect.any(ArrayBuffer),
+			'2026-12-17T10:00:00.000Z',
+		);
 	});
 });

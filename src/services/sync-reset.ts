@@ -132,17 +132,17 @@ export const reset = async (plugin: ObsidianGoogleDrive): Promise<void> => {
 					syncNotice.setMessage(
 						getSyncMessage(33, 66, completed, files.length),
 					);
+					await plugin.modifyFile(
+						file,
+						onlineFile,
+						metadata.modifiedTime,
+					);
 					// The vault now holds exactly what Drive has, so this is the new base for
-					// the three-way reconciliation.
+					// the three-way reconciliation. Recorded after the write succeeds.
 					rememberSyncedHash(
 						plugin.settings,
 						file.path,
 						computeMd5(onlineFile),
-					);
-					return plugin.modifyFile(
-						file,
-						onlineFile,
-						metadata.modifiedTime,
 					);
 				}),
 			);
@@ -232,15 +232,15 @@ export const reset = async (plugin: ObsidianGoogleDrive): Promise<void> => {
 						syncNotice.setMessage(
 							getSyncMessage(66, 99, completed, deletedFiles.length),
 						);
+						await plugin.createFile(
+							path,
+							onlineFile,
+							pathToFile[path]?.modifiedTime,
+						);
 						rememberSyncedHash(
 							plugin.settings,
 							path,
 							computeMd5(onlineFile),
-						);
-						return plugin.createFile(
-							path,
-							onlineFile,
-							pathToFile[path]?.modifiedTime,
 						);
 					}),
 				);

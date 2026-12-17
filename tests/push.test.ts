@@ -677,3 +677,77 @@ describe('push: configuration sync toggle', () => {
 		expect(drive.batchDelete).not.toHaveBeenCalled();
 	});
 });
+
+describe('push: maximum file size limit', () => {
+	it('skips reading and uploading files larger than maxFileSizeMB', async () => {
+		const bigFile = new TFile();
+		Object.assign(bigFile, {
+			path: 'media/video.mp4',
+			name: 'video.mp4',
+			stat: { size: 60 * 1024 * 1024 },
+		});
+		const smallFile = new TFile();
+		Object.assign(smallFile, {
+			path: 'notes/tiny.md',
+			name: 'tiny.md',
+			stat: { size: 1024 },
+		});
+		const fileMap = new Map<string, TFile>([
+			[bigFile.path, bigFile],
+			[smallFile.path, smallFile],
+		]);
+
+		const syncNotice = { setMessage: vi.fn(), hide: vi.fn() };
+		const drive = {
+			searchFiles: vi.fn(async () => []),
+			getChanges: vi.fn(async () => ({ changes: [] })),
+			batchDelete: vi.fn(async () => true),
+			getRootFolderId: vi.fn(async () => 'root-id'),
+			createFolder: vi.fn(async () => 'folder-id'),
+			uploadFile: vi.fn(async () => 'uploaded-id'),
+			updateFile: vi.fn(async () => 'updated-id'),
+			getConfigFilesToSync: vi.fn(async () => []),
+		};
+		const readBinary = vi.fn(async () => new TextEncoder().encode('hello').buffer);
+		const plugin = {
+			syncing: false,
+			accessToken: { token: 'access', expiresAt: Date.now() + 3_600_000 },
+			app: {
+				vault: {
+					configDir: '.config',
+					readBinary,
+					getAllLoadedFiles: () => [bigFile, smallFile],
+					getFileByPath: (p: string) => fileMap.get(p) ?? null,
+					getAbstractFileByPath: (p: string) => fileMap.get(p) ?? null,
+					adapter: { exists: vi.fn(async () => true) },
+				},
+			},
+			settings: {
+				operations: {
+					'media/video.mp4': 'create' as const,
+					'notes/tiny.md': 'create' as const,
+				},
+				driveIdToPath: {} as Record<string, string>,
+				syncedHashes: {} as Record<string, string>,
+				maxFileSizeMB: 50,
+				lastSyncedAt: 0,
+				changesToken: 'changes',
+			},
+			drive,
+			startSync: vi.fn(async () => syncNotice),
+			endSync: vi.fn(async () => {
+				plugin.syncing = false;
+				return true;
+			}),
+			abortSync: vi.fn(),
+			resumeAutoPushIfNeeded: vi.fn(),
+		};
+
+		await push(plugin as never, true);
+
+		expect(readBinary).toHaveBeenCalledTimes(1);
+		expect(readBinary).toHaveBeenCalledWith(smallFile);
+		expect(drive.uploadFile).toHaveBeenCalledTimes(1);
+		expect(plugin.settings.operations).toEqual({});
+	});
+});

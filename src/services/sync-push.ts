@@ -18,6 +18,11 @@ import {
 	forgetSyncedHash,
 	rememberSyncedHash,
 } from './sync/reconcile';
+import {
+	formatFileSizeMB,
+	isFileSizeExceeded,
+	parseFileSizeBytes,
+} from './sync/file-size-guard';
 import { ConfirmPushModal } from '../ui/confirm-push-modal';
 import { ConfirmMassDeleteModal } from '../ui/confirm-mass-delete-modal';
 import {
@@ -267,6 +272,18 @@ export const push = async (
 
 			await batchAsync(
 				notes.map((note) => async () => {
+					const noteSize = parseFileSizeBytes(note.stat?.size);
+					if (isFileSizeExceeded(noteSize, plugin.settings.maxFileSizeMB)) {
+						completed++;
+						delete plugin.settings.operations[note.path];
+						activityLogger.log(
+							'info',
+							`Skipped large file (${formatFileSizeMB(noteSize ?? 0)} exceeds ${plugin.settings.maxFileSizeMB} MB limit)`,
+							note.path,
+						);
+						return;
+					}
+
 					let rawData = await vault.readBinary(note);
 					// The base of the three-way reconciliation is always the plaintext, the
 					// same value pull computes after decrypting the remote copy.
@@ -322,6 +339,18 @@ export const push = async (
 
 			await batchAsync(
 				files.map((file) => async () => {
+					const fileSize = parseFileSizeBytes(file.stat?.size);
+					if (isFileSizeExceeded(fileSize, plugin.settings.maxFileSizeMB)) {
+						completed++;
+						delete plugin.settings.operations[file.path];
+						activityLogger.log(
+							'info',
+							`Skipped large file (${formatFileSizeMB(fileSize ?? 0)} exceeds ${plugin.settings.maxFileSizeMB} MB limit)`,
+							file.path,
+						);
+						return;
+					}
+
 					let rawData = await vault.readBinary(file);
 					const plainMd5 = computeMd5(rawData);
 					if (

@@ -27,8 +27,21 @@ import {
 } from './sync/conflict-manager';
 import { activityLogger } from './sync/activity-log-service';
 import { isPathExcluded, parseExclusionPatterns } from './sync/exclusion';
+import {
+	formatFileSizeMB,
+	isFileSizeExceeded,
+	parseFileSizeBytes,
+} from './sync/file-size-guard';
 import { decryptData, isEncrypted } from './crypto/crypto-service';
 
+/**
+ * Pulls remote additions, modifications, and deletions from Google Drive into the local vault.
+ * Performs three-way reconciliation against previously synced plaintext hashes and enforces exclusion and file-size rules.
+ *
+ * @param t - Active plugin instance.
+ * @param silenceNotices - When true, suppresses standalone progress notices (used by push, reset, and auto-pull).
+ * @returns Promise resolving to true when the pull completed without fatal errors.
+ */
 export const pull = async (
 	t: ObsidianGoogleDrive,
 	silenceNotices = false,
@@ -67,6 +80,9 @@ export const pull = async (
 		);
 		const isSyncedPath = (path: string): boolean =>
 			!isPathExcluded(path, exclusionPatterns);
+		const configSyncEnabled = t.settings.syncConfigFiles !== false;
+		const isConfigPath = (path: string): boolean =>
+			path === vault.configDir || path.startsWith(vault.configDir + '/');
 
 
 		if (!t.accessToken.token) {
@@ -82,7 +98,7 @@ export const pull = async (
 		t.syncWindowStartedAt = Date.now();
 
 		const remoteFiles = await t.drive.searchFiles({
-			include: ['id', 'modifiedTime', 'properties', 'mimeType'],
+			include: ['id', 'modifiedTime', 'properties', 'mimeType', 'size'],
 			matches: [
 				{
 					modifiedTime: {
@@ -98,7 +114,11 @@ export const pull = async (
 		}
 		const recentlyModified = remoteFiles
 			.filter(isVaultEntry)
-			.filter(({ properties }) => isSyncedPath(unSplitPath(properties)));
+			.filter(({ properties }) => {
+				const path = unSplitPath(properties);
+				if (!configSyncEnabled && isConfigPath(path)) return false;
+				return isSyncedPath(path);
+			});
 
 		const cloudSet = new Set(
 			Object.values(t.settings.driveIdToPath).filter(
@@ -335,6 +355,16 @@ export const pull = async (
 
 					completed++;
 
+					const remoteSize = parseFileSizeBytes(file.size);
+					if (isFileSizeExceeded(remoteSize, t.settings.maxFileSizeMB)) {
+						activityLogger.log(
+							'info',
+							`Skipped large remote file (${formatFileSizeMB(remoteSize ?? 0)} exceeds ${t.settings.maxFileSizeMB} MB limit)`,
+							path,
+						);
+						return;
+					}
+
 					let content = await t.drive
 						.getFile(file.id)
 						.arrayBuffer();
@@ -391,11 +421,25 @@ export const pull = async (
 						localPlain = localDecrypted;
 					}
 
-					const decision = decideSync({
+					const baseHash = getSyncedHash(t.settings, path);
+					const pendingOp = t.settings.operations[path];
+					const rawDecision = decideSync({
 						localHash: localMd5,
 						remoteHash: remoteMd5,
-						baseHash: getSyncedHash(t.settings, path),
+						baseHash,
 					});
+
+					// Without a recorded base hash (for example on the first pull after upgrading,
+					// or for synced `.obsidian` config files), only flag a conflict when the local
+					// vault actually has a pending create/modify operation on a regular note.
+					const decision =
+						rawDecision === 'conflict' &&
+						(isConfigPath(path) ||
+							(!baseHash &&
+								pendingOp !== 'modify' &&
+								pendingOp !== 'create'))
+							? 'remote-wins'
+							: rawDecision;
 
 					if (decision === 'unchanged') {
 						delete t.settings.operations[path];
@@ -483,6 +527,7 @@ export const pull = async (
 		await upsertFiles();
 
 		const deleteConfigs = async () => {
+			if (!configSyncEnabled) return;
 			const configDeletions = await Promise.all(
 				changes
 					.filter(isRemoteDeletion)
