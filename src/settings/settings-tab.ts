@@ -6,24 +6,23 @@
 
 import {
 	App,
-	Menu,
 	Notice,
 	PluginSettingTab,
-	setIcon,
 	type SettingDefinitionItem,
 } from 'obsidian';
 import type ObsidianGoogleDrive from '../main';
-import { refreshAccessToken } from '../services/drive-agent';
-import {
-	disconnectGoogleDrive,
-	startGoogleOAuthFlow,
-} from '../services/auth/token-service';
 import { decryptAllLocalFiles } from '../services/crypto/bulk-crypto-service';
-import { AUTO_PULL_INTERVAL_OPTIONS, TIMINGS } from '../constants';
+import { TIMINGS } from '../constants';
 import { SETTINGS_COPY } from '../constants/settings-copy';
+import {
+	renderAutoPullIntervalSetting,
+	renderConnectionSetting,
+	renderDecryptLocalFilesSetting,
+	validateRefreshTokenSetting,
+} from './settings-renderers';
 
 /**
- * Settings tab providing configuration fields for tokens, auto-push, and custom OAuth client credentials.
+ * Settings tab providing declarative configuration fields for Google Drive sync and encryption.
  */
 export class SettingsTab extends PluginSettingTab {
 	plugin: ObsidianGoogleDrive;
@@ -48,34 +47,8 @@ export class SettingsTab extends PluginSettingTab {
 				desc: isConnected
 					? SETTINGS_COPY.connection.descConnected
 					: SETTINGS_COPY.connection.descDisconnected,
-				render: (setting) => {
-					setting.settingEl.empty();
-					const infoEl = setting.settingEl.createDiv();
-					infoEl.createEl('b', {
-						text: isConnected
-							? SETTINGS_COPY.connection.statusConnected
-							: SETTINGS_COPY.connection.statusDisconnected,
-					});
-
-					const controlEl = setting.settingEl.createDiv({ cls: 'setting-item-control' });
-					if (isConnected) {
-						const btn = controlEl.createEl('button', {
-							text: SETTINGS_COPY.connection.disconnectButton,
-						});
-						btn.onclick = async () => {
-							await disconnectGoogleDrive(this.plugin);
-							new Notice(SETTINGS_COPY.connection.disconnectedNotice);
-						};
-					} else {
-						const btn = controlEl.createEl('button', {
-							text: SETTINGS_COPY.connection.connectButton,
-							cls: 'mod-cta',
-						});
-						btn.onclick = () => {
-							void startGoogleOAuthFlow(this.plugin);
-						};
-					}
-				},
+				render: (setting) =>
+					renderConnectionSetting(this.plugin, setting, isConnected),
 			},
 			{
 				name: SETTINGS_COPY.refreshToken.name,
@@ -84,35 +57,8 @@ export class SettingsTab extends PluginSettingTab {
 					type: 'text',
 					key: 'refreshToken',
 					placeholder: SETTINGS_COPY.refreshToken.placeholder,
-					validate: async (value: string) => {
-						if (!value) {
-							return SETTINGS_COPY.refreshToken.emptyError;
-						}
-
-						if (value === this.plugin.settings.refreshToken) {
-							return;
-						}
-
-						if (!(await refreshAccessToken(this.plugin, value))) {
-							return SETTINGS_COPY.refreshToken.refreshFailedError;
-						}
-
-						const changesToken =
-							await this.plugin.drive.getChangesStartToken();
-						if (!changesToken) {
-							return SETTINGS_COPY.refreshToken.changesTokenError;
-						}
-						this.plugin.settings.changesToken = changesToken;
-
-						await this.plugin.saveSettings();
-						new Notice(SETTINGS_COPY.refreshToken.savedNotice);
-
-						// Safe service restart without re-registering onload commands or listeners!
-						window.setTimeout(() => {
-							void this.plugin.initSyncAfterAuth();
-						}, TIMINGS.INITIAL_SYNC_DELAY_MS);
-						return;
-					},
+					validate: (value: string) =>
+						validateRefreshTokenSetting(this.plugin, value),
 				},
 			},
 			{
@@ -127,47 +73,8 @@ export class SettingsTab extends PluginSettingTab {
 			{
 				name: SETTINGS_COPY.autoPullInterval.name,
 				desc: SETTINGS_COPY.autoPullInterval.desc,
-				render: (setting) => {
-					setting.controlEl.empty();
-
-					const getCurrentLabel = (): string => {
-						const current = this.plugin.settings.autoPullIntervalMinutes ?? 0;
-						const match = AUTO_PULL_INTERVAL_OPTIONS.find(
-							(option) => option.minutes === current,
-						);
-						return match ? match.label : SETTINGS_COPY.autoPullInterval.defaultLabel;
-					};
-
-					const trigger = setting.controlEl.createEl('button', {
-						cls: 'gdrive-select-trigger',
-						attr: { type: 'button', 'aria-haspopup': 'listbox' },
-					});
-					const labelEl = trigger.createSpan({
-						cls: 'gdrive-select-label',
-						text: getCurrentLabel(),
-					});
-					const iconEl = trigger.createSpan({ cls: 'gdrive-select-chevron' });
-					setIcon(iconEl, 'chevron-down');
-
-					trigger.onclick = () => {
-						const menu = new Menu();
-						const current = this.plugin.settings.autoPullIntervalMinutes ?? 0;
-						for (const option of AUTO_PULL_INTERVAL_OPTIONS) {
-							menu.addItem((item) => {
-								item.setTitle(option.label)
-									.setChecked(option.minutes === current)
-									.onClick(async () => {
-										this.plugin.settings.autoPullIntervalMinutes = option.minutes;
-										labelEl.setText(option.label);
-										await this.plugin.saveSettings();
-										this.plugin.refreshAutoPull();
-									});
-							});
-						}
-						const rect = trigger.getBoundingClientRect();
-						menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
-					};
-				},
+				render: (setting) =>
+					renderAutoPullIntervalSetting(this.plugin, setting),
 			},
 			{
 				name: SETTINGS_COPY.pullOnResume.name,
@@ -248,30 +155,8 @@ export class SettingsTab extends PluginSettingTab {
 			{
 				name: SETTINGS_COPY.decryptLocalFiles.name,
 				desc: SETTINGS_COPY.decryptLocalFiles.desc,
-				render: (setting) => {
-					setting.settingEl.empty();
-					const infoEl = setting.settingEl.createDiv();
-					infoEl.createSpan({
-						text: SETTINGS_COPY.decryptLocalFiles.label,
-					});
-
-					const controlEl = setting.settingEl.createDiv({
-						cls: 'setting-item-control',
-					});
-					const btn = controlEl.createEl('button', {
-						text: SETTINGS_COPY.decryptLocalFiles.button,
-					});
-					btn.onclick = async () => {
-						btn.disabled = true;
-						btn.setText(SETTINGS_COPY.decryptLocalFiles.buttonBusy);
-						try {
-							await decryptAllLocalFiles(this.plugin);
-						} finally {
-							btn.disabled = false;
-							btn.setText(SETTINGS_COPY.decryptLocalFiles.button);
-						}
-					};
-				},
+				render: (setting) =>
+					renderDecryptLocalFilesSetting(this.plugin, setting),
 			},
 		];
 	}
@@ -287,7 +172,11 @@ export class SettingsTab extends PluginSettingTab {
 		if (key === 'autoPush') {
 			if (value) this.plugin.resumeAutoPushIfNeeded();
 			else this.plugin.clearAutoPushTimer();
-		} else if (key === 'e2eePassword' && typeof value === 'string' && value.trim()) {
+		} else if (
+			key === 'e2eePassword' &&
+			typeof value === 'string' &&
+			value.trim()
+		) {
 			// Automatically check and decrypt any existing encrypted files in the vault
 			const res = await decryptAllLocalFiles(this.plugin, true);
 			if (res.decrypted > 0) {

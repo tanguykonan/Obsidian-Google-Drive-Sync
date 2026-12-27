@@ -7,25 +7,10 @@
 import { App, Modal, Notice, TFile } from 'obsidian';
 import type ObsidianGoogleDrive from '../main';
 import type { DriveRevision } from '../types';
-import { computeTextDiff, type DiffLine } from '../services/sync/diff-service';
+import { computeTextDiff } from '../services/sync/diff-service';
+import { formatFileSize, renderDiffViewer } from './diff-renderer';
 
-/**
- * Formats a byte count into a human-readable string.
- * @param bytes - Size in bytes (string or number).
- * @returns Formatted size string (e.g. "12.4 KB").
- */
-export const formatFileSize = (bytes?: string | number): string => {
-	if (!bytes) return '0 B';
-	const num = typeof bytes === 'string' ? parseInt(bytes, 10) : bytes;
-	if (isNaN(num) || num <= 0) return '0 B';
-	const units = ['B', 'KB', 'MB', 'GB'];
-	const idx = Math.min(
-		Math.floor(Math.log(num) / Math.log(1024)),
-		units.length - 1,
-	);
-	const value = num / Math.pow(1024, idx);
-	return `${value.toFixed(1)} ${units[idx]}`;
-};
+export { formatFileSize };
 
 /**
  * Modal presenting the version history of a file from Google Drive.
@@ -75,18 +60,7 @@ export class FileRevisionsModal extends Modal {
 		}
 
 		try {
-			// Find Drive file ID from settings map or query Drive
-			let resolvedId: string | undefined;
-			for (const [id, path] of Object.entries(this.plugin.settings.driveIdToPath)) {
-				if (path === this.file.path) {
-					resolvedId = id;
-					break;
-				}
-			}
-
-			if (!resolvedId) {
-				resolvedId = await this.plugin.drive.idFromPath(this.file.path);
-			}
+			const resolvedId = await this.resolveDriveFileId();
 
 			if (!resolvedId) {
 				loadingEl.setText(
@@ -116,17 +90,23 @@ export class FileRevisionsModal extends Modal {
 		}
 	}
 
+	private async resolveDriveFileId(): Promise<string | undefined> {
+		for (const [id, path] of Object.entries(
+			this.plugin.settings.driveIdToPath,
+		)) {
+			if (path === this.file.path) return id;
+		}
+		return this.plugin.drive.idFromPath(this.file.path);
+	}
+
 	private renderLayout(containerEl: HTMLElement): void {
 		const layoutContainer = containerEl.createDiv({
 			cls: 'gdrive-revisions-layout',
 		});
 
-		// Left list: revisions
 		const listContainer = layoutContainer.createDiv({
 			cls: 'gdrive-revisions-list',
 		});
-
-		// Right container: preview & diff
 		const previewContainer = layoutContainer.createDiv({
 			cls: 'gdrive-revisions-preview',
 		});
@@ -134,7 +114,8 @@ export class FileRevisionsModal extends Modal {
 		this.renderRevisionItems(listContainer, previewContainer);
 
 		// Default selection: select the second revision (previous version) if available, or the first
-		const defaultRev = this.revisions.length > 1 ? this.revisions[1] : this.revisions[0];
+		const defaultRev =
+			this.revisions.length > 1 ? this.revisions[1] : this.revisions[0];
 		if (defaultRev) {
 			this.selectRevision(defaultRev, previewContainer, listContainer);
 		}
@@ -162,10 +143,9 @@ export class FileRevisionsModal extends Modal {
 				cls: 'gdrive-revision-item-header',
 			});
 
-			const dateStr = new Date(rev.modifiedTime).toLocaleString();
 			headerEl.createSpan({
 				cls: 'gdrive-revision-date',
-				text: dateStr,
+				text: new Date(rev.modifiedTime).toLocaleString(),
 			});
 
 			if (index === 0) {
@@ -194,7 +174,6 @@ export class FileRevisionsModal extends Modal {
 	): void {
 		this.selectedRevision = rev;
 
-		// Update selection class in list
 		listContainer
 			.querySelectorAll('.gdrive-revision-item')
 			.forEach((el, idx) => {
@@ -261,66 +240,16 @@ export class FileRevisionsModal extends Modal {
 			});
 
 			const diffLines = computeTextDiff(localContent, revContent);
-			this.renderDiffContent(previewContainer, diffLines);
+			renderDiffViewer(previewContainer, diffLines, {
+				addedLabel: 'revision lines',
+				removedLabel: 'local lines',
+				identicalMessage:
+					'This revision is identical to your current local note.',
+			});
 		} catch (error) {
 			diffLoadingEl.setText(
 				`Failed to load revision diff: ${error instanceof Error ? error.message : String(error)}`,
 			);
-		}
-	}
-
-	private renderDiffContent(
-		containerEl: HTMLElement,
-		diffLines: DiffLine[],
-	): void {
-		const addedCount = diffLines.filter((l) => l.type === 'added').length;
-		const removedCount = diffLines.filter((l) => l.type === 'removed').length;
-
-		const statsBar = containerEl.createDiv({ cls: 'gdrive-diff-stats' });
-		statsBar.createSpan({
-			cls: 'gdrive-diff-stat mod-added',
-			text: `+${addedCount} revision lines`,
-		});
-		statsBar.createSpan({
-			cls: 'gdrive-diff-stat mod-removed',
-			text: `-${removedCount} local lines`,
-		});
-
-		if (addedCount === 0 && removedCount === 0) {
-			containerEl.createDiv({
-				cls: 'gdrive-diff-identical',
-				text: 'This revision is identical to your current local note.',
-			});
-			return;
-		}
-
-		const viewerEl = containerEl.createDiv({ cls: 'gdrive-diff-viewer' });
-
-		for (const line of diffLines) {
-			const rowEl = viewerEl.createDiv({
-				cls: `gdrive-diff-row mod-${line.type}`,
-			});
-
-			const lineNumsEl = rowEl.createSpan({ cls: 'gdrive-diff-linenum' });
-			const locNum =
-				line.localLineNumber !== undefined
-					? String(line.localLineNumber)
-					: '';
-			const remNum =
-				line.remoteLineNumber !== undefined
-					? String(line.remoteLineNumber)
-					: '';
-			lineNumsEl.setText(
-				`${locNum.padStart(3, ' ')} ${remNum.padStart(3, ' ')}`,
-			);
-
-			const signEl = rowEl.createSpan({ cls: 'gdrive-diff-sign' });
-			if (line.type === 'added') signEl.setText('+');
-			else if (line.type === 'removed') signEl.setText('-');
-			else signEl.setText(' ');
-
-			const contentSpan = rowEl.createSpan({ cls: 'gdrive-diff-content' });
-			contentSpan.setText(line.text || ' ');
 		}
 	}
 

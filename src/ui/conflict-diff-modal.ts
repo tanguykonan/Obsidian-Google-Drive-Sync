@@ -6,6 +6,7 @@
 
 import { App, Modal, Notice, TFile } from 'obsidian';
 import { computeTextDiff, type DiffLine } from '../services/sync/diff-service';
+import { renderDiffViewer } from './diff-renderer';
 
 /**
  * Interactive visual diff modal presented when resolving a conflict copy against its original note.
@@ -58,7 +59,7 @@ export class ConflictDiffModal extends Modal {
 			const diffLines = computeTextDiff(originalText, conflictText);
 
 			loadingEl.remove();
-			this.renderDiffView(contentEl, diffLines, originalText, conflictText);
+			this.renderDiffView(contentEl, diffLines, conflictText);
 		} catch (error) {
 			loadingEl.setText(
 				`Failed to read file contents: ${error instanceof Error ? error.message : String(error)}`,
@@ -69,46 +70,13 @@ export class ConflictDiffModal extends Modal {
 	private renderDiffView(
 		containerEl: HTMLElement,
 		diffLines: DiffLine[],
-		originalText: string,
 		conflictText: string,
 	): void {
-		// Summary statistics bar
-		const addedCount = diffLines.filter((l) => l.type === 'added').length;
-		const removedCount = diffLines.filter((l) => l.type === 'removed').length;
-
-		const statsBar = containerEl.createDiv({ cls: 'gdrive-diff-stats' });
-		statsBar.createSpan({
-			cls: 'gdrive-diff-stat mod-added',
-			text: `+${addedCount} Drive lines`,
-		});
-		statsBar.createSpan({
-			cls: 'gdrive-diff-stat mod-removed',
-			text: `-${removedCount} local lines`,
+		renderDiffViewer(containerEl, diffLines, {
+			addedLabel: 'Drive lines',
+			removedLabel: 'local lines',
 		});
 
-		// Visual Diff Viewer Container
-		const viewerEl = containerEl.createDiv({ cls: 'gdrive-diff-viewer' });
-
-		for (const line of diffLines) {
-			const rowEl = viewerEl.createDiv({
-				cls: `gdrive-diff-row mod-${line.type}`,
-			});
-
-			const lineNumsEl = rowEl.createSpan({ cls: 'gdrive-diff-linenum' });
-			const locNum = line.localLineNumber !== undefined ? String(line.localLineNumber) : '';
-			const remNum = line.remoteLineNumber !== undefined ? String(line.remoteLineNumber) : '';
-			lineNumsEl.setText(`${locNum.padStart(3, ' ')} ${remNum.padStart(3, ' ')}`);
-
-			const signEl = rowEl.createSpan({ cls: 'gdrive-diff-sign' });
-			if (line.type === 'added') signEl.setText('+');
-			else if (line.type === 'removed') signEl.setText('-');
-			else signEl.setText(' ');
-
-			const contentSpan = rowEl.createSpan({ cls: 'gdrive-diff-content' });
-			contentSpan.setText(line.text || ' ');
-		}
-
-		// Action Buttons Container
 		const actionsEl = containerEl.createDiv({ cls: 'gdrive-diff-actions' });
 
 		const keepLocalBtn = actionsEl.createEl('button', {
